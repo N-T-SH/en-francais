@@ -4,6 +4,9 @@ A PWA (installable on Android and desktop) for revising French lessons for the T
 Lessons are JSON files in `content/`; the app is a static Vite + React build
 deployed to GitHub Pages by `.github/workflows/deploy.yml` on every push to `main`.
 
+> Full guide for agents (map, workflows, checks, pitfalls, taste and preferences): [`AGENTS.md`](AGENTS.md).
+> Read it before making non-trivial changes.
+
 ## Adding a lesson from class material
 
 The learner usually shares notes, slides, PDFs or photos in a Claude session and
