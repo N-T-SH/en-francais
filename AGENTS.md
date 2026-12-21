@@ -1,10 +1,14 @@
 # AGENTS.md — working on *En français*
 
-A guide for any AI agent (or human) who has to **access, extend or maintain** this
-project. It complements [`CLAUDE.md`](CLAUDE.md), which holds the short, binding
-rules for adding lessons; this file holds the map, the workflows, the checks, the
-traps we already fell into, and — importantly — the **taste and preferences** of
-the person this app is for. Read §1–§3 first, then jump to the workflow you need.
+A **self-contained** guide for any AI agent (or human) who has to access, extend or
+maintain this project: the map, the content model, the workflows, the checks, the
+traps we already fell into and — importantly — the **taste and preferences** of the
+person this app is for. Read §1–§3 first, then jump to the workflow you need.
+
+The only thing outside this repository you may need is the learner's **private
+textbook repo** (§3.3). `CLAUDE.md` is a short copy of the lesson-writing rules that
+Claude Code loads automatically; if the two ever disagree, this file is the complete
+reference and both should be fixed together.
 
 ---
 
@@ -82,25 +86,20 @@ work with plain `curl` through the sandbox proxy. Check what you actually have
 (`command -v gh`) rather than assuming. If you have no GitHub access, say so; do
 not hunt for workarounds.
 
-### 3.3 The textbooks (private repo)
+### 3.3 The textbooks (the one external dependency)
 
-The PDFs live in the learner's **private** repo `N-T-SH/notes`
-(`inspire 1, livre de l'élève 1 …pdf`, `Inspire 2 - Livre de l'élève (compressed).pdf`).
-Attach it with the platform's `add_repo` tool, then clone it **once** somewhere
-outside this repo (`/home/user/notes`), with a long timeout (the PDFs are ~40 MB).
-Rules:
+The source material is in the learner's **private** repository
+**`N-T-SH/notes`** (both *Inspire* student books as scanned PDFs). Attach/clone it
+(`add_repo` in Claude sessions; clone **outside** this repo, e.g. `/home/user/notes`,
+with a long timeout — ~40 MB) and read the page images there. Everything else you
+need is in this file.
 
-- Never commit the PDFs, page images, extracted text or any of the book's
-  documents/exercises into this public repo.
-- The PDFs are **scanned images with no text layer** (`pdftotext` returns nothing,
-  OCR tools are not installed). You must *look at rendered pages*.
-- Render pages with PyMuPDF (`pip install pymupdf`; in one environment only
-  `python3.13` had it) or `pdftoppm -r 110 -f N -l N`. 1.4–1.6× zoom is readable.
-  Contact sheets (many pages at 0.4×) are a cheap way to find unit boundaries.
-- **Page numbers**: the PDF index is not the printed page. In *Inspire 2*, printed page N
-  is at 0-based index N+1 (printed 14 = index 15). The Sommaire is at 0-based indices
-  10–13. Find a lesson there, then confirm by viewing the page.
-- Run any script that parses an untrusted file with `python3 -I`.
+- Never copy the PDFs, page renders, extracted text or any of the book's documents
+  and exercises into this public repo.
+- The PDFs have **no text layer**: render pages to images and look at them
+  (PyMuPDF `page.get_pixmap(matrix=Matrix(1.5, 1.5))` or `pdftoppm -r 110 -f N -l N`).
+- In *Inspire 2*, printed page N is at 0-based PDF index N+1, and the Sommaire is at
+  indices 10–13; confirm by viewing.
 
 ### 3.4 Sandbox limits worth knowing
 
@@ -117,7 +116,7 @@ Rules:
 ## 4. Repository map
 
 ```
-AGENTS.md  CLAUDE.md  README.md
+AGENTS.md  CLAUDE.md  README.md   (AGENTS.md = full guide; CLAUDE.md = auto-loaded short rules)
 content/
   lessons/        one JSON per lesson (A1: NN-<id>.json, A2: a2-NN-<id>.json, bonus 99-…)
   revisions/      generated revision sheets (YYYY-MM-DD-<id>.json) — none yet
@@ -126,6 +125,9 @@ scripts/
   validate-content.ts   schema + lint of all content (run by `npm run validate`)
   build-audio.ts        pre-renders every phrases[].fr with a neural voice (CI only)
   generate.ts           CLI around src/ai (lesson/revision generation)
+  lesson_helpers.py     Python helpers to author lesson JSON (P, note, table, ph, ex, I, task, sec, lesson)
+  check-mobile.mjs      phone-width browser sweep over every section (`npm run check:mobile`)
+  deploy-status.sh      wait for a commit's Deploy run + print its audio line (`npm run deploy:status`)
 src/
   content/schema.ts     ★ zod schemas + lintDoc + phone-number guard (the spec)
   content/index.ts      loads JSON via import.meta.glob, levels, unit groups, sectionIndex
@@ -151,57 +153,141 @@ Persistent keys: `en-francais:v1` (progress, weak spots, results, settings) and
 
 ---
 
-## 5. Content model (summary — `src/content/schema.ts` is the source of truth)
+## 5. Content model
 
-**Lesson** = `id, order, number, unit, unitTitle, kicker, title, summary, level, sections[]`.
-**Section** = `id, title, minutes, lede, blocks[]`. **Blocks** (discriminated by `type`):
+`src/content/schema.ts` (zod) is the executable spec; this section is a complete
+summary of it.
 
-| type | Purpose | Key fields |
+### 5.1 Fields
+
+**Lesson** — `id` (kebab-case, unique across the library) · `order` (sort key within its
+level) · `number` (lesson number in its own book) · `unit` · `unitTitle` · `kicker`
+(`"Unité 3 · Leçon 10"`) · `title` · `summary` (one line of topics) · `level`
+(`A1|A2|B1|B2`) · optional `date` · `sections[]`.
+
+**Section** — `id` (unique within the lesson) · `title` · `minutes` · optional `lede`
+(one or two sentences shown above the blocks) · `blocks[]` (at least one).
+
+**Blocks** (discriminated by `type`):
+
+| type | Purpose | Fields |
 |---|---|---|
-| `table` | reference (verbs, rules, contrasts) | `headers`, `rows` (cell count must equal headers), `note` |
-| `note` | prose; `- ` lines become bullets | `tone` = `warning` (gotchas) / `tip` / `info`, `title`, `text` |
-| `phrases` | audio chips | `items[].fr` (spoken), `label`, `en`, `icon` |
-| `exercise` | self-checking fill-in | `items[].prompt` with `___`, `answers[]`, `choices`, `hint` |
-| `task` | open speaking/writing | `mode` oral/written, `prompt`, `model` |
+| `table` | reference (verbs, rules, contrasts) | `title?`, `headers[]`, `rows[][]` (cells = headers), `note?` |
+| `note` | prose; lines starting `- ` become bullets | `tone` `info`/`tip`/`warning`, `title?`, `text` |
+| `phrases` | audio chips ("Tout écouter") | `title?`, `note?`, `items[]` = `{fr, label?, en?, icon?}` |
+| `exercise` | self-checking fill-in | `title`, `instructions?`, `items[]` = `{prompt, answers[], choices?, hint?}` |
+| `task` | open speaking/writing | `title`, `prompt`, `mode` `oral`/`written`, `model?` |
 
-### 5.1 Hard rules (enforced by `npm run validate` or by tests)
+How they behave: `fr` is what TTS speaks, `label` is what is displayed if different;
+`icon` is one emoji (max 16 chars) that the learner can hide; an exercise blank is
+`___` and a prompt with no blank shows one answer field; `choices` turns blanks into
+tap-to-answer; answers are compared after normalising case, punctuation and `’`→`'`,
+and a missing accent gives an "accents" verdict that still counts as correct.
 
+### 5.2 Rules enforced by `npm run validate` (and `npm test`)
+
+- Valid JSON that parses against the schema; unique lesson ids; unique section ids per lesson.
 - One entry in `answers` **per `___`** in the prompt. Alternatives in one entry: `"a | b"`.
+- With `choices`, **every answer has a matching choice** (case-insensitive, any `|` alternative).
+- **No digits in `phrases[].fr`** (TTS reads it): write numbers, years, prices and phone
+  numbers in words and put the short form in `label`
+  (`fr: "Il est midi et demi", label: "12 h 30"`).
 - Table rows have exactly as many cells as `headers`.
-- Section ids are unique within a lesson; lesson ids unique across the whole library;
-  ids are lowercase kebab-case without accents.
-- No digit sequence that looks like a phone number unless it is in the fictional
-  ranges `01 99 00 xx xx` / `06 39 98 xx xx` (`+33 6 39 98…`).
-- A2 lessons: id starts with `a2-`, `unit = ceil(number / 4)`, `order = 100 + number`.
-- `level` ∈ `A1 | A2 | B1 | B2` (the schema enum); lesson numbers restart at 1 per book.
-
-### 5.2 Rules the validator does **not** enforce (check them yourself)
-
-- **`choices` must contain the answer.** If an item has `choices`, every answer
-  alternative should appear in it (case-insensitive). A wrong one makes the exercise
-  unanswerable. A 10-line script over `content/lessons/*.json` catches this; run it.
-- **`phrases[].fr` is read by TTS**: write numbers, years, prices and phone numbers
-  **in words**, and put the digits in `label` (`fr: "Il est midi et demi", label: "12 h 30"`).
-  No digits in `fr`.
-- **Gender/number agreement and fixed elisions** in answers (`d'`, `l'`, `qu'`).
-  Accepted spellings are normalised (case, punctuation, `’`→`'`); missing accents
-  give an "accents" verdict that counts as correct, so don't rely on accents to
-  distinguish two answers.
-- Blank prompts: a prompt with **no** `___` shows a single answer field.
+- No digit sequence that looks like a phone number unless it is in the fictional ranges
+  `01 99 00 xx xx` / `06 39 98 xx xx` (`+33 6 39 98…`). Spelled-out numbers can't be
+  detected — check those yourself.
+- Tests also pin the library structure (§5.3): per-level unique numbers in order, `a2-`
+  prefix for A2 ids, A1 lessons 8–11 in unit 3, A2 `unit = ceil(number / 4)`.
 
 ### 5.3 Library layout and numbering
 
-| Level | Book | Files | Lessons | Units |
-|---|---|---|---|---|
-| A1 | *Inspire 1* | `NN-<id>.json` (ids unprefixed) | 1–31 + bonus 99 (*L'heure*) | 8 |
-| A2 | *Inspire 2* | `a2-NN-<id>.json` | 1–32 | 8 |
-| B1/B2 | *Inspire 3/4* | `b1-…`, `b2-…` (not added) | — | — |
+Each lesson sets `level`, `number` (restarts at 1 in each book), `order`
+(A1 `= number`, A2 `= 100 + number`, B1 `200 + …`, B2 `300 + …`, bonus `99`), `unit`,
+`unitTitle` and `kicker`. File names: A1 `NN-<slug>.json` (id = slug), A2
+`a2-NN-<slug>.json` (id = `a2-<slug>`), B1/B2 the same with `b1-`/`b2-`. A2 uses
+`unit = ceil(number / 4)` (three lessons + a "Techniques pour…" lesson); A1 units are
+irregular (table below). The home screen shows one tab per level that has lessons and
+sections are labelled `A2·3.2` (level · lesson . section).
 
-Full unit tables are in `CLAUDE.md`. Section keys used by progress tracking are
-`lessonId/sectionId`; the UI shows `A2·3.2` (level·lesson.section). **Never rename a
-lesson or section id casually**: saved progress is keyed on it. If you must move a
-section, add the old→new key to `SECTION_MOVES` in `src/state/store.ts` (there is a
-test that every target exists).
+**Never rename a lesson or section id casually**: saved progress is keyed
+`lessonId/sectionId`. If a section must move, add `"oldLesson/oldSection": "newLesson/newSection"`
+to `SECTION_MOVES` in `src/state/store.ts` (a test checks every target exists).
+
+**A1 — *Inspire 1*** (31 lessons + bonus `99`):
+
+| Unit | Lesson | Title | id | Sections |
+|---|---|---|---|---|
+| 1 · Découvrez ! | 1 | Saluer | `saluer` | 2 |
+|  | 2 | Épeler et compter | `epeler-compter` | 3 |
+|  | 3 | Parler de la France et de la francophonie | `france-francophonie` | 2 |
+| 2 · Entrez en contact ! | 4 | Se présenter | `se-presenter` | 3 |
+|  | 5 | Échanger des informations personnelles | `infos-personnelles` | 2 |
+|  | 6 | Préciser des informations | `preciser-des-informations` | 7 |
+|  | 7 | Techniques pour… | `techniques-carte-trombinoscope` | 2 |
+| 3 · Faites connaissance ! | 8 | Parler de la famille | `parler-de-la-famille` | 3 |
+|  | 9 | Décrire une personne | `decrire-une-personne` | 1 |
+|  | 10 | Échanger sur ses goûts | `echanger-sur-ses-gouts` | 6 |
+|  | 11 | Techniques pour… | `techniques-pour` | 2 |
+| 4 · Organisez une sortie ! | 12 | S'informer sur un lieu | `sinformer-sur-un-lieu` | 4 |
+|  | 13 | Indiquer un chemin | `indiquer-un-chemin` | 3 |
+|  | 14 | Proposer une sortie | `proposer-une-sortie` | 4 |
+|  | 15 | Techniques pour… | `techniques-pour-ville` | 2 |
+| 5 · Parlez de votre quotidien | 16 | Décrire son quotidien | `decrire-son-quotidien` | 4 |
+|  | 17 | Faire les courses | `faire-les-courses` | 4 |
+|  | 18 | Acheter des vêtements | `acheter-des-vetements` | 4 |
+|  | 19 | Techniques pour… | `techniques-pour-carte-annonce` | 2 |
+| 6 · Partagez vos expériences ! | 20 | Faire une recette | `faire-une-recette` | 4 |
+|  | 21 | Commander au restaurant | `commander-au-restaurant` | 4 |
+|  | 22 | Raconter un événement | `raconter-un-evenement` | 3 |
+|  | 23 | Techniques pour… | `techniques-pour-avis-blog` | 2 |
+| 7 · Donnez votre avis ! | 24 | Conseiller | `conseiller` | 4 |
+|  | 25 | Proposer un projet | `proposer-un-projet` | 4 |
+|  | 26 | Raconter un voyage | `raconter-un-voyage` | 5 |
+|  | 27 | Techniques pour… | `techniques-pour-message-avis` | 2 |
+| 8 · Informez-vous ! | 28 | Expliquer son cursus | `expliquer-son-cursus` | 6 |
+|  | 29 | Décrire un travail | `decrire-un-travail` | 4 |
+|  | 30 | Se loger | `se-loger` | 3 |
+|  | 31 | Techniques pour… | `techniques-pour-location-profil` | 2 |
+| bonus | 99 | L'heure | `bonus-lheure` | 2 |
+
+**A2 — *Inspire 2*** (32 lessons):
+
+| Unit | Lesson | Title | id | Sections |
+|---|---|---|---|---|
+| 1 · Entrez en relation ! | 1 | Se présenter | `a2-se-presenter` | 4 |
+|  | 2 | Faire connaissance | `a2-faire-connaissance` | 4 |
+|  | 3 | Faire des prévisions | `a2-faire-des-previsions` | 4 |
+|  | 4 | Techniques pour… | `a2-techniques-pour-conversation-mediation` | 2 |
+| 2 · Parlez de vous | 5 | Parler des relations familiales | `a2-parler-relations-familiales` | 4 |
+|  | 6 | Décrire le passé | `a2-decrire-le-passe` | 3 |
+|  | 7 | Raconter une rencontre | `a2-raconter-une-rencontre` | 4 |
+|  | 8 | Techniques pour… | `a2-techniques-pour-discours-message` | 2 |
+| 3 · Parlez de votre mode de vie | 9 | Parler de son lieu de vie | `a2-parler-de-son-lieu-de-vie` | 4 |
+|  | 10 | Comparer des lieux de vie | `a2-comparer-des-lieux-de-vie` | 4 |
+|  | 11 | Décrire une expérience à l'étranger | `a2-decrire-experience-etranger` | 4 |
+|  | 12 | Techniques pour… | `a2-techniques-pour-email-evenement` | 2 |
+| 4 · Envisagez l'avenir | 13 | Demander de l'aide | `a2-demander-de-laide` | 3 |
+|  | 14 | Conseiller | `a2-conseiller` | 3 |
+|  | 15 | Parler d'un lieu de travail | `a2-parler-dun-lieu-de-travail` | 4 |
+|  | 16 | Techniques pour… | `a2-techniques-pour-cv-code` | 2 |
+| 5 · Partagez | 17 | Écrire une biographie | `a2-ecrire-une-biographie` | 3 |
+|  | 18 | Raconter une expérience exceptionnelle | `a2-raconter-une-experience-exceptionnelle` | 4 |
+|  | 19 | Décrire un projet de vie | `a2-decrire-un-projet-de-vie` | 3 |
+|  | 20 | Techniques pour… | `a2-techniques-pour-poeme-texte` | 2 |
+| 6 · Engagez-vous | 21 | S'engager | `a2-sengager` | 3 |
+|  | 22 | Caractériser des produits | `a2-caracteriser-des-produits` | 3 |
+|  | 23 | Parler de sa consommation | `a2-parler-de-sa-consommation` | 4 |
+|  | 24 | Techniques pour… | `a2-techniques-pour-lettre-mot` | 2 |
+| 7 · Réagissez | 25 | S'informer | `a2-sinformer` | 3 |
+|  | 26 | Présenter un problème et proposer des solutions | `a2-presenter-un-probleme` | 4 |
+|  | 27 | Donner son avis | `a2-donner-son-avis` | 3 |
+|  | 28 | Techniques pour… | `a2-techniques-pour-reseau-notes` | 2 |
+| 8 · Voyagez | 29 | Faire la promotion d'un voyage | `a2-faire-la-promotion-dun-voyage` | 3 |
+|  | 30 | Décrire un projet de voyage | `a2-decrire-un-projet-de-voyage` | 3 |
+|  | 31 | Raconter une expérience de vie à l'étranger | `a2-raconter-une-experience-de-vie` | 4 |
+|  | 32 | Techniques pour… | `a2-techniques-pour-carnet-photos` | 2 |
+
+B1/B2 (*Inspire 3/4*) are not in the library yet (§6.4).
 
 ---
 
@@ -218,31 +304,36 @@ test that every target exists).
    exercise sentences.**
 3. Write **your own** examples, dialogues, phrases and exercises on the same topics
    (§8.2). Make the target grammar/vocabulary identical to the book's.
-4. Build the JSON with a small throw-away generator script (kept **outside** the
-   repo, e.g. in the session scratchpad). A compact Python helper is enough:
+4. Build the JSON with a small throw-away generator script (kept **outside** the repo)
+   that uses `scripts/lesson_helpers.py`:
 
    ```python
-   import json
-   def P(fr, label=None, en=None, icon=None):            # a phrase
-       return {k: v for k, v in dict(fr=fr, label=label, en=en, icon=icon).items() if v}
-   def note(tone, title, lines):                          # bullets: "- " per line
-       return dict(type="note", tone=tone, title=title, text="\n".join("- " + l for l in lines))
-   def I(prompt, a, hint=None, choices=None):             # an exercise item
-       d = dict(prompt=prompt, answers=a if isinstance(a, list) else [a])
-       if hint: d["hint"] = hint
-       if choices: d["choices"] = choices
-       return d
-   # …table(), ph(), ex(), task(), sec() similarly; then:
-   json.dump(lesson, open("content/lessons/a2-05-….json", "w"), ensure_ascii=False, indent=2)
+   import sys; sys.path.insert(0, "scripts")
+   from lesson_helpers import *      # P, note, table, ph, ex, I, task, sec, lesson
+
+   s1 = sec("etat-civil", "L'état civil", 9, "One-sentence lede.", [
+       table("Statuts", ["Mot", "Sens"], [["célibataire", "single"], ["marié(e)", "married"]]),
+       note("warning", "Gotchas", ["Bullet one.", "Bullet two."]),   # after the table, before the audio
+       ph("Écoutez", [P("Je suis célibataire."), P("Il est midi et demi", label="12 h 30")]),
+       ex("Complétez", [I("Je suis ___ .", "célibataire"),
+                        I("___ habite ici ?", "Qui", choices=["Qui", "Que"])]),
+       task("oral", "Présentez-vous", "Consigne en français.", "Modèle de réponse."),
+   ])
+   lesson("A2", 1, "se-presenter", "Se présenter", "Topics · of · the lesson", [s1])
    ```
-   Use `ensure_ascii=False` (accents/« ») and `indent=2` so diffs stay reviewable.
-5. `npm run validate` → fix errors → run the `choices` check (§5.2).
+   `lesson()` fills `id`, `order`, `number`, `unit`, `unitTitle` (from the tables in
+   `lesson_helpers.py`), `kicker` and `level`, and writes
+   `content/lessons/a2-01-se-presenter.json` with `ensure_ascii=False, indent=2`
+   (accents stay readable and diffs stay reviewable). For B1/B2 pass `unit=` and
+   `unit_title=` from the Sommaire. `python3 scripts/lesson_helpers.py` runs a self-test.
+5. `npm run validate` → fix errors (it already checks blanks, `choices`, digits in
+   spoken phrases, table shape and phone numbers).
 6. **Correction pass** (do not skip): reread every gotcha and every example sentence
    for accuracy, naturalness and gender/agreement. See §8.3 — in this project,
    first drafts reliably contained a few wrong or sloppy claims and a few examples
    too close to the book.
-7. `npm test`, `npm run build`, phone-width sweep (§7), commit, push, verify deploy (§7).
-8. Update `CLAUDE.md`/this file only if structure or conventions changed.
+7. `npm test`, `npm run build`, `npm run check:mobile` (§7), commit, push, `npm run deploy:status` (§7).
+8. Update this file and `CLAUDE.md` only if structure or conventions changed (e.g. a new unit table row).
 
 Keep going lesson by lesson; a commit per **unit** is a good granularity, and the
 push after each unit means a crash loses little.
@@ -271,10 +362,10 @@ keys; for each topic start with a short `note` (rule + typical mistakes), then
    book follows the same 3+1 pattern (check the Sommaire first!).
 2. `LEVELS` and `LEVEL_INFO` already contain B1/B2 (`src/content/schema.ts`,
    `src/content/index.ts`); the home tab appears automatically when a level has lessons.
-3. `UNITS` titles live in the generator script, not the app — copy them from the Sommaire.
+3. Unit titles live in the `UNITS` table of `scripts/lesson_helpers.py` (not in the app): add the new level's rows there, copied from the book's Sommaire.
 4. **Update `tests/content.test.ts`**: it currently asserts A1/A2 structure
    (id prefix, `unit = ceil(n/4)`, per-level number uniqueness). Extend it, don't loosen it.
-5. Update `CLAUDE.md` (tables) and the AI prompt in `src/ai/index.ts`
+5. Update the tables in this file and in `CLAUDE.md`, and the AI prompt in `src/ai/index.ts`
    (it names the levels), and README's first line.
 
 ### 6.5 Change the UI
@@ -309,25 +400,28 @@ stay **provider-agnostic and optional**; do not couple the app to one vendor.
 
 ## 7. Verification checklist (run before every push)
 
-1. `npm run validate` — all lessons ✓.
-2. The `choices` ⊇ `answers` check (§5.2) and "no digits in `phrases[].fr`".
-3. `npm test` and `npm run build` (includes `tsc`).
-4. **Phone-width sweep.** The learner reads on a phone. After building, serve it and
-   open every new section at 360×740, asserting
-   `document.documentElement.scrollWidth <= innerWidth` and no page errors
-   (Playwright with `executablePath: "/opt/pw-browsers/chromium"`; start `npm run preview`
-   in the background and **kill only that process afterwards**, by PID — `pkill -f`
-   patterns have killed the whole shell before). Look at one or two full-page
-   screenshots by eye for cramped tables.
-5. Push, then **verify the deploy**: poll
-   `GET https://api.github.com/repos/N-T-SH/en-francais/actions/runs?head_sha=<sha>` until
-   the *Deploy* run is `completed`, then read the `build` job log and find the line
-   `Audio: N/N phrases (X new, Y failed) — edge / fr-FR-DeniseNeural`. `Y` should be 0 and
-   `N/N` equal. The log is huge (it lists every file) — fetch it to a file and `grep`
-   instead of printing it. If you could not read the line, say so in your report rather
-   than claiming audio is complete.
-6. You cannot open the live site from the sandbox; the learner reloads once or twice
-   to pick up a new service-worker version.
+```sh
+npm run validate                    # schema + lint (blanks, choices, spoken digits, tables, phones)
+npm test                            # vitest
+npm run build                       # validate → tsc → vite build
+npm run check:mobile                # every section at 360×740: no horizontal scroll, no page errors
+npm run check:mobile -- a2-         # only lesson ids with that prefix (A1 ids have none)
+npm run check:mobile -- --shots out # also save full-page screenshots to ./out (gitignore it)
+git push origin HEAD:main           # when the owner's workflow calls for it (§3.1)
+npm run deploy:status               # wait for this commit's Deploy run and print its audio line
+```
+
+- `check:mobile` needs a fresh `dist/` (it serves `vite preview` itself and stops it by
+  PID when done — if you start a server by hand, stop it by PID too; `pkill -f` patterns
+  have killed the whole shell before). It exits non-zero on overflow or page errors. After it
+  passes, still **look at one or two full-page screenshots** for cramped tables.
+- `deploy:status [sha]` polls the GitHub REST API (no token needed) until the *Deploy* run
+  completes, then reads the `build` job log through `gh api` and prints
+  `Audio: N/N phrases (X new, Y failed) — edge / fr-FR-DeniseNeural`. `Y` must be 0 and
+  `N/N` equal. If it cannot read the log, **say so** instead of claiming audio is complete.
+  (`X new` equals `N` after a cache eviction; that is normal and just slower.)
+- You cannot open the live site from the sandbox; the learner reloads once or twice to
+  pick up a new service-worker version.
 
 ---
 
@@ -451,30 +545,30 @@ Hard requirements for accuracy:
 | Push to `main` rejected | another session had pushed lessons with clashing numbers | fetch, merge, renumber, push normally |
 | Table overflow at 360 px | 3-column tables with long cells; long first columns | max 2 content-heavy columns; `first-nowrap` only for short first columns |
 | Blank/answer mismatch | multiple `___` with one answer | validator catches it; one answer per blank |
-| `choices` without the answer | exercise impossible to solve | run the §5.2 check |
+| `choices` without the answer | exercise impossible to solve | now a validator error (§5.2) |
 | Numbering clash | bonus lesson numbered 24 collided with book lesson 24 | bonus lessons use `99` |
-| Shell killed | `pkill -f "vite preview"` matched the calling shell | stop background processes by PID |
-| Giant job log | printing a CI log flooded the context | save to file, `grep -o "Audio: [^\\\\]*"` |
+| Shell killed / orphan server | `pkill -f "vite preview"` matched the calling shell; killing `npx` left `vite` running | stop background processes by PID; run `node node_modules/vite/bin/vite.js` directly (what `check:mobile` does) |
+| Giant job log | printing a CI log flooded the context | `npm run deploy:status` (it greps the one line) |
 | Over-trust in memory | gotchas with wrong or contradictory claims in first drafts | correction pass (§8.3) |
 
 ---
 
 ## 10. Known gaps and open items (as of the last update)
 
-- **B1/B2 (*Inspire 3/4*) are not in the library.** The structure is ready (§6.4); the
+- **B1/B2 (*Inspire 3/4*) are not in the library.** The structure is ready (§6.4); those
   books are not in the notes repo.
-- The A2 deploy published ~1,319 audio clips; the exact `Audio: N/N … failed` line for
-  the last deploy was **not** read. Re-check on the next deploy.
-- `npm run validate` doesn't check `choices ⊇ answers` or digits in `phrases[].fr`. Adding
-  those two lints to `lintDoc` (with tests) is a worthwhile maintenance task.
-- No revision sheets exist yet (`content/revisions/` is empty); the first one will be
-  the first real test of that flow.
-- Gotchas and example sentences were written from model knowledge, not reviewed by a
-  French teacher. Treat phonetics, tense-contrast and register notes as "reviewed once, by
-  the author".
-- The feature branch `claude/android-revision-app-tts-py2e28` mirrors `main`; it can be
+- Last verified deploy (`0d8eb60`): **2453/2453 phrases recorded, 0 failed** (all new: the
+  audio cache had been evicted). Re-check with `npm run deploy:status` after content changes.
+- No revision sheets exist yet (`content/revisions/` is empty); the first one will be the
+  first real test of that flow.
+- Gotchas and example sentences were written from model knowledge, not reviewed by a French
+  teacher. Treat phonetics, tense-contrast and register notes as "reviewed once, by the author".
+- No committed end-to-end test suite; `check:mobile` is the layout safety net. It does not
+  test dark mode, offline mode or audio playback.
+- The feature branch `claude/android-revision-app-tts-py2e28` mirrors `main` and can be
   deleted once the owner no longer needs it.
-- No end-to-end browser test suite is committed; verification is the sweep in §7.
+- `CLAUDE.md` duplicates part of this file on purpose (Claude Code auto-loads it). Keep the
+  two in step when conventions change.
 
 ---
 

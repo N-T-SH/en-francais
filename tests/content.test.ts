@@ -26,6 +26,25 @@ describe("lintDoc", () => {
   });
 });
 
+describe("lintDoc: choices and spoken digits", () => {
+  const wrap = (block: unknown) =>
+    Lesson.parse({ id: "x", order: 1, kicker: "k", title: "t", summary: "s", sections: [{ id: "a", title: "A", blocks: [block] }] });
+  it("flags an exercise whose answer is not among its choices", () => {
+    const doc = wrap({ type: "exercise", title: "E", items: [{ prompt: "Je ___ .", answers: ["suis"], choices: ["es", "est"] }] });
+    expect(lintDoc(doc)[0]).toMatch(/not among the choices/);
+  });
+  it("accepts choices case-insensitively and with alternatives", () => {
+    const doc = wrap({ type: "exercise", title: "E", items: [{ prompt: "___ vas ?", answers: ["tu | Tu"], choices: ["Tu", "vous"] }] });
+    expect(lintDoc(doc)).toEqual([]);
+  });
+  it("flags digits in a spoken phrase but not in its label", () => {
+    const bad = wrap({ type: "phrases", items: [{ fr: "Il est 12 h 30" }] });
+    expect(lintDoc(bad)[0]).toMatch(/digits in `fr`/);
+    const ok = wrap({ type: "phrases", items: [{ fr: "Il est midi et demi", label: "12 h 30" }] });
+    expect(lintDoc(ok)).toEqual([]);
+  });
+});
+
 describe("phone number guard", () => {
   it("flags real-looking numbers and allows fictional ranges", async () => {
     const { realLookingPhoneNumbers } = await import("../src/content/schema");

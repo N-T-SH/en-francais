@@ -166,6 +166,18 @@ export function lintDoc(doc: { id: string; sections: Section[] }): string[] {
           const n = blankCount(it.prompt);
           if (n !== it.answers.length)
             errors.push(`${doc.id}/${s.id} "${b.title}" item ${i + 1}: ${n} blank(s) but ${it.answers.length} answer(s)`);
+          // A tap-to-answer item is unsolvable if no choice matches an accepted answer.
+          if (it.choices)
+            it.answers.forEach((ans) => {
+              const accepted = ans.split("|").map((x) => x.trim().toLowerCase());
+              if (!it.choices!.some((c) => accepted.includes(c.trim().toLowerCase())))
+                errors.push(`${doc.id}/${s.id} "${b.title}" item ${i + 1}: answer "${ans}" is not among the choices`);
+            });
+        });
+      // Phrases are read by TTS, so numbers must be written in words (digits go in `label`).
+      if (b.type === "phrases")
+        b.items.forEach((p) => {
+          if (/\d/.test(p.fr)) errors.push(`${doc.id}/${s.id} phrase "${p.fr}": digits in \`fr\` — write them in words and put the short form in \`label\``);
         });
       if (b.type === "table")
         b.rows.forEach((r, i) => {

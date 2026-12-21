@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit",
     "validate": "tsx scripts/validate-content.ts",
     "audio": "tsx scripts/build-audio.ts",
-    "generate": "tsx scripts/generate.ts"
+    "generate": "tsx scripts/generate.ts",
+    "check:mobile": "node scripts/check-mobile.mjs",
+    "deploy:status": "bash scripts/deploy-status.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",

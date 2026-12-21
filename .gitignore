@@ -2,3 +2,4 @@ node_modules/
 dist/
 .audio-cache/
 *.tmp.mjs
+out/

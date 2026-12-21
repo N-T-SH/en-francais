@@ -44,7 +44,9 @@ asks for them to be added. To do that:
      (it's the Tokyo Tower). Learners can hide icons in Réglages.
    - Exercise blanks are `___`, with exactly one entry in `answers` per blank.
      Accepted variants go in one entry as `"a | b"`. Use `choices` for closed
-     choices (un/une, le/la/l'/les, quel/quelle…).
+     choices (un/une, le/la/l'/les, quel/quelle…). With `choices`, every answer
+     must be one of them, and `phrases[].fr` must contain no digits (both are
+     validator errors).
    - Keep the class's own examples and names; fix typos and agreement mistakes.
    - **Privacy — this repo is public.** Never copy classmates' or teachers' real
      phone numbers (in digits *or* spelled out in words, e.g. in `fr` fields).
